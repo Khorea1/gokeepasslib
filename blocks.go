@@ -111,33 +111,39 @@ func decomposeContentBlocks31(r io.Reader) ([]byte, error) {
 		return nil, err
 	}
 
-	offset := uint32(0)
+	offset := 0
+	var expectedIndex uint64
 	for {
-		var hash [32]byte
-		var length uint32
-		var data []byte
-
-		// Skipping Index, uint32
-		offset += 4
-
-		copy(hash[:], content[offset:offset+32])
-		offset += 32
-
-		length = binary.LittleEndian.Uint32(content[offset : offset+4])
-		offset += 4
-
-		if length > 0 {
-			data = make([]byte, length)
-			copy(data, content[offset:offset+length])
-			offset += length
-
-			// Add to decoded blocks
-			contentData = append(contentData, data...)
-		} else {
-			break
+		if len(content)-offset < 40 {
+			return nil, fmt.Errorf("truncated KDBX 3 block header: %w", io.ErrUnexpectedEOF)
 		}
+		index := binary.LittleEndian.Uint32(content[offset : offset+4])
+		if uint64(index) != expectedIndex {
+			return nil, fmt.Errorf("invalid KDBX 3 block index %d, expected %d", index, expectedIndex)
+		}
+		hash := content[offset+4 : offset+36]
+		length := binary.LittleEndian.Uint32(content[offset+36 : offset+40])
+		offset += 40
+
+		if length == 0 {
+			var zeroHash [sha256.Size]byte
+			if !bytes.Equal(hash, zeroHash[:]) {
+				return nil, fmt.Errorf("invalid KDBX 3 terminator hash")
+			}
+			return contentData, nil
+		}
+		if uint64(length) > uint64(len(content)-offset) {
+			return nil, fmt.Errorf("truncated KDBX 3 block %d: %w", index, io.ErrUnexpectedEOF)
+		}
+		data := content[offset : offset+int(length)]
+		calculatedHash := sha256.Sum256(data)
+		if !bytes.Equal(hash, calculatedHash[:]) {
+			return nil, fmt.Errorf("invalid KDBX 3 block %d hash", index)
+		}
+		contentData = append(contentData, data...)
+		offset += int(length)
+		expectedIndex++
 	}
-	return contentData, nil
 }
 
 // composeContentBlocks4 composes every content block into a HMAC-LENGTH-DATA block scheme (Kdbx v4)
