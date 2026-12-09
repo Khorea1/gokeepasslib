@@ -19,6 +19,7 @@ import (
 
 var (
 	errUnsupportedKeyFileXMLFormat = errors.New("Unsupported key file XML format")
+	kdfArgon2id                    = []byte{0x9e, 0x29, 0x8b, 0x19, 0x56, 0xdb, 0x47, 0x73, 0xb2, 0x3d, 0xfc, 0x3e, 0xc6, 0xf0, 0xa1, 0xe6}
 )
 
 // DBCredentials holds the key used to lock and unlock the database
@@ -58,9 +59,12 @@ func (c *DBCredentials) buildTransformedKey(db *Database) ([]byte, error) {
 	}
 
 	if db.Header.IsKdbx4() {
-		if reflect.DeepEqual(db.Header.FileHeaders.KdfParameters.UUID, KdfArgon2) {
-			// Argon 2
-			transformedKey = argon2.DKey(
+		if reflect.DeepEqual(db.Header.FileHeaders.KdfParameters.UUID, KdfArgon2) || reflect.DeepEqual(db.Header.FileHeaders.KdfParameters.UUID, kdfArgon2id) {
+			derive := argon2.DKey
+			if reflect.DeepEqual(db.Header.FileHeaders.KdfParameters.UUID, kdfArgon2id) {
+				derive = argon2.IDKey
+			}
+			transformedKey = derive(
 				transformedKey, // Master key
 				db.Header.FileHeaders.KdfParameters.Salt[:],             // Salt
 				uint32(db.Header.FileHeaders.KdfParameters.Iterations),  // Time cost
