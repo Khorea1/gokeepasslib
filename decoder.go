@@ -17,6 +17,8 @@ var (
 // Decoder stores a reader which is expected to be in kdbx format
 type Decoder struct {
 	r io.Reader
+	// Limits bounds untrusted header and KDF costs. Nil preserves legacy decoding.
+	Limits *DecodeLimits
 }
 
 // NewDecoder creates a new decoder with reader r, identical to gokeepasslib.Decoder{r}
@@ -28,7 +30,11 @@ func NewDecoder(r io.Reader) *Decoder {
 func (d *Decoder) Decode(db *Database) error {
 	// Read header
 	db.Header = new(DBHeader)
-	if err := db.Header.readFrom(d.r); err != nil {
+	if d.Limits == nil {
+		if err := db.Header.readFrom(d.r); err != nil {
+			return err
+		}
+	} else if err := db.Header.readLimited(d.r, d.Limits); err != nil {
 		return err
 	}
 
