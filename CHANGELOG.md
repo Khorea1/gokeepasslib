@@ -1,5 +1,7 @@
 ### TO BE RELEASED
 
+* Add `DecodeLimits.MaxXMLDepth` to reject deeply nested XML before decode
+
 ### v3.6.1
 
 * Updated `golang.org/x/crypto`

@@ -3,6 +3,7 @@ package gokeepasslib
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -12,9 +13,15 @@ import (
 // ErrKDFLimitExceeded indicates that a decode resource cost exceeds policy.
 var ErrKDFLimitExceeded = errors.New("gokeepasslib: decode limit exceeded")
 
+// ErrXMLDepthExceeded indicates that the decrypted XML nests deeper than the
+// configured limit.
+var ErrXMLDepthExceeded = errors.New("gokeepasslib: xml depth exceeded")
+
 // DecodeLimits bounds resources consumed when decoding an untrusted database.
-// Zero is a zero budget, not an unlimited value. These are operational limits,
-// not guarantees on total memory use or execution time.
+// Zero is a zero budget, not an unlimited value, except for MaxXMLDepth, where
+// zero disables the depth check so that callers that predate the field keep the
+// legacy behavior. These are operational limits, not guarantees on total memory
+// use or execution time.
 type DecodeLimits struct {
 	MaxHeaderBytes       uint64
 	MaxBodyBytes         uint64
@@ -23,6 +30,46 @@ type DecodeLimits struct {
 	MaxArgonMemoryBytes  uint64
 	MaxArgonIterations   uint64
 	MaxArgonParallelism  uint32
+	// MaxXMLDepth bounds the nesting depth of XML elements in the decrypted
+	// content; the document element is depth 1. A positive value rejects a
+	// document before encoding/xml builds its recursive tree. Zero disables the
+	// check.
+	MaxXMLDepth uint64
+}
+
+// checkXMLDepth scans the XML stream and returns ErrXMLDepthExceeded as soon as
+// an element nests deeper than limit. It leaves r positioned where it started.
+// Tokenization holds only the current element path, so memory is proportional
+// to depth rather than to the document size.
+func checkXMLDepth(r *bytes.Reader, limit uint64) error {
+	offset, err := r.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	defer r.Seek(offset, io.SeekStart)
+
+	decoder := xml.NewDecoder(r)
+	var depth uint64
+	for {
+		token, err := decoder.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch token.(type) {
+		case xml.StartElement:
+			depth++
+			if depth > limit {
+				return fmt.Errorf("%w: depth %d exceeds %d", ErrXMLDepthExceeded, depth, limit)
+			}
+		case xml.EndElement:
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
 }
 
 func (h *DBHeader) readLimited(r io.Reader, limits *DecodeLimits) error {

@@ -110,6 +110,13 @@ func (d *Decoder) Decode(db *Database) error {
 		}
 	}
 
+	// Bound the XML nesting before encoding/xml builds the recursive tree.
+	if d.Limits != nil && d.Limits.MaxXMLDepth > 0 {
+		if err := checkXMLDepth(contentReader, d.Limits.MaxXMLDepth); err != nil {
+			return err
+		}
+	}
+
 	// Decode xml
 	xmlDecoder := xml.NewDecoder(contentReader)
 	return xmlDecoder.Decode(db.Content)
