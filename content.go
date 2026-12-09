@@ -1,7 +1,6 @@
 package gokeepasslib
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/xml"
@@ -78,11 +77,9 @@ func NewContent(options ...DBContentOption) *DBContent {
 // readFrom reads the InnerHeader from an io.Reader
 func (ih *InnerHeader) readFrom(r io.Reader) error {
 	binaryCount := 0 // Var used to count and index every binary
-ForLoop:
 	for {
 		var headerType byte
 		var length int32
-		var data []byte
 
 		if err := binary.Read(r, binary.LittleEndian, &headerType); err != nil {
 			return err
@@ -90,28 +87,56 @@ ForLoop:
 		if err := binary.Read(r, binary.LittleEndian, &length); err != nil {
 			return err
 		}
-		data = make([]byte, length)
-		if err := binary.Read(r, binary.LittleEndian, &data); err != nil {
-			return err
+		if length < 0 {
+			return fmt.Errorf("gokeepasslib: negative inner header length %d", length)
+		}
+		switch headerType {
+		case InnerHeaderTerminator:
+			if length != 0 {
+				return errors.New("gokeepasslib: nonempty inner header terminator")
+			}
+			return nil
+		case InnerHeaderIRSID:
+			if length != 4 {
+				return fmt.Errorf("gokeepasslib: invalid inner stream ID length %d", length)
+			}
+		case InnerHeaderBinary:
+			if length == 0 {
+				return errors.New("gokeepasslib: missing inner binary protection flag")
+			}
+		case InnerHeaderIRSKey:
+		default:
+			return ErrUnknownInnerHeaderID(headerType)
+		}
+
+		var data []byte
+		if remaining, ok := r.(interface{ Len() int }); ok {
+			if int64(length) > int64(remaining.Len()) {
+				return io.ErrUnexpectedEOF
+			}
+			data = make([]byte, int(length))
+			if _, err := io.ReadFull(r, data); err != nil {
+				return err
+			}
+		} else {
+			var err error
+			data, err = io.ReadAll(io.LimitReader(r, int64(length)))
+			if err != nil {
+				return err
+			}
+			if len(data) != int(length) {
+				return io.ErrUnexpectedEOF
+			}
 		}
 
 		switch headerType {
-		case InnerHeaderTerminator:
-			// End of inner header
-			break ForLoop
 		case InnerHeaderIRSID:
-			// Found InnerRandomStream ID
 			ih.InnerRandomStreamID = binary.LittleEndian.Uint32(data)
 		case InnerHeaderIRSKey:
-			// Found InnerRandomStream Key
 			ih.InnerRandomStreamKey = data
 		case InnerHeaderBinary:
-			// Found a binary
-			var protection byte
-			reader := bytes.NewReader(data)
-
-			binary.Read(reader, binary.LittleEndian, &protection) // Read memory protection flag
-			content, _ := io.ReadAll(reader)                      // Read content
+			protection := data[0]
+			content := data[1:]
 
 			ih.Binaries = append(
 				ih.Binaries,
@@ -126,11 +151,8 @@ ForLoop:
 			)
 
 			binaryCount = binaryCount + 1
-		default:
-			return ErrUnknownInnerHeaderID(headerType)
 		}
 	}
-	return nil
 }
 
 // writeTo the InnerHeader to the given io.Writer

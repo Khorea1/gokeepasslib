@@ -5,7 +5,9 @@ import (
 	"compress/gzip"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"reflect"
 )
 
@@ -17,7 +19,7 @@ var (
 // Decoder stores a reader which is expected to be in kdbx format
 type Decoder struct {
 	r io.Reader
-	// Limits bounds untrusted header and KDF costs. Nil preserves legacy decoding.
+	// Limits bounds untrusted input costs. Nil preserves legacy resource policy.
 	Limits *DecodeLimits
 }
 
@@ -67,13 +69,34 @@ func (d *Decoder) Decode(db *Database) error {
 	}
 
 	// Decode raw content
-	rawContent, _ := io.ReadAll(d.r)
+	var bodyLimit *uint64
+	if d.Limits != nil {
+		bodyLimit = &d.Limits.MaxBodyBytes
+	}
+	rawContent, err := readDecodeBytes(d.r, bodyLimit, "body bytes")
 	if err != nil {
 		return err
 	}
 
 	if err := decodeRawContent(db, rawContent, transformedKey); err != nil {
 		return err
+	}
+	if db.Header.FileHeaders.CompressionFlags == GzipCompressionFlag {
+		r, err := gzip.NewReader(bytes.NewReader(db.Content.RawData))
+		if err != nil {
+			return err
+		}
+		var limit *uint64
+		if d.Limits != nil {
+			limit = &d.Limits.MaxDecompressedBytes
+		}
+		db.Content.RawData, err = readDecodeBytes(r, limit, "decompressed bytes")
+		r.Close()
+		if err != nil {
+			return err
+		}
+	} else if d.Limits != nil && uint64(len(db.Content.RawData)) > d.Limits.MaxDecompressedBytes {
+		return fmt.Errorf("%w: decompressed bytes", ErrKDFLimitExceeded)
 	}
 
 	contentReader := bytes.NewReader(db.Content.RawData)
@@ -90,6 +113,20 @@ func (d *Decoder) Decode(db *Database) error {
 	// Decode xml
 	xmlDecoder := xml.NewDecoder(contentReader)
 	return xmlDecoder.Decode(db.Content)
+}
+
+func readDecodeBytes(r io.Reader, limit *uint64, resource string) ([]byte, error) {
+	if limit != nil && *limit < math.MaxInt64 {
+		r = io.LimitReader(r, int64(*limit)+1)
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	if limit != nil && uint64(len(data)) > *limit {
+		return nil, fmt.Errorf("%w: %s", ErrKDFLimitExceeded, resource)
+	}
+	return data, nil
 }
 
 func decodeRawContent(db *Database, content []byte, transformedKey []byte) error {
@@ -119,12 +156,27 @@ func decodeRawContent(db *Database, content []byte, transformedKey []byte) error
 	if err != nil {
 		return err
 	}
+	if !bytes.Equal(db.Header.FileHeaders.CipherID, CipherChaCha20) && (len(content) == 0 || len(content)%16 != 0) {
+		return errDatabaseIntegrityFailed
+	}
 	decryptedContent := encrypter.Decrypt(content)
+	if !bytes.Equal(db.Header.FileHeaders.CipherID, CipherChaCha20) {
+		padding := int(decryptedContent[len(decryptedContent)-1])
+		if padding == 0 || padding > 16 {
+			return errDatabaseIntegrityFailed
+		}
+		for _, b := range decryptedContent[len(decryptedContent)-padding:] {
+			if int(b) != padding {
+				return errDatabaseIntegrityFailed
+			}
+		}
+		decryptedContent = decryptedContent[:len(decryptedContent)-padding]
+	}
 
 	// Check for StreamStartBytes (Kdbx v3.1)
 	if !db.Header.IsKdbx4() {
 		startBytes := db.Header.FileHeaders.StreamStartBytes
-		if !reflect.DeepEqual(decryptedContent[0:len(startBytes)], startBytes) {
+		if len(decryptedContent) < len(startBytes) || !reflect.DeepEqual(decryptedContent[:len(startBytes)], startBytes) {
 			return errDatabaseIntegrityFailed
 		}
 
@@ -139,18 +191,6 @@ func decodeRawContent(db *Database, content []byte, transformedKey []byte) error
 		if err != nil {
 			return err
 		}
-	}
-
-	// Decompress if the header compression flag is 1 (gzip)
-	if db.Header.FileHeaders.CompressionFlags == GzipCompressionFlag {
-		reader := bytes.NewReader(decryptedContent)
-		r, err := gzip.NewReader(reader)
-		if err != nil {
-			return err
-		}
-		defer r.Close()
-
-		decryptedContent, _ = io.ReadAll(r)
 	}
 
 	db.Content.RawData = decryptedContent
