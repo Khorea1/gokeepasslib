@@ -2,6 +2,8 @@ package gokeepasslib
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"testing"
 )
 
@@ -179,6 +181,56 @@ func TestBlockHMACBuilderBuildHMAC(t *testing.T) {
 					builtHMAC,
 					c.expectedHMAC,
 				)
+			}
+		})
+	}
+}
+
+func TestDecomposeContentBlocks31(t *testing.T) {
+	var encoded bytes.Buffer
+	for index, data := range [][]byte{[]byte("first"), []byte("second")} {
+		hash := sha256.Sum256(data)
+		binary.Write(&encoded, binary.LittleEndian, uint32(index))
+		encoded.Write(hash[:])
+		binary.Write(&encoded, binary.LittleEndian, uint32(len(data)))
+		encoded.Write(data)
+	}
+	binary.Write(&encoded, binary.LittleEndian, uint32(2))
+	encoded.Write(make([]byte, 32))
+	binary.Write(&encoded, binary.LittleEndian, uint32(0))
+	valid := encoded.Bytes()
+
+	got, err := decomposeContentBlocks31(bytes.NewReader(valid))
+	if err != nil || string(got) != "firstsecond" {
+		t.Fatalf("valid blocks: got %q, error %v", got, err)
+	}
+
+	tests := []struct {
+		name   string
+		mutate func([]byte) []byte
+	}{
+		{"data", func(b []byte) []byte { b[40] ^= 1; return b }},
+		{"hash", func(b []byte) []byte { b[4] ^= 1; return b }},
+		{"first index", func(b []byte) []byte { b[0] = 1; return b }},
+		{"repeated index", func(b []byte) []byte { b[45] = 0; return b }},
+		{"terminator index", func(b []byte) []byte { b[91] = 3; return b }},
+		{"terminator hash", func(b []byte) []byte { b[95] = 1; return b }},
+		{"length too large", func(b []byte) []byte { binary.LittleEndian.PutUint32(b[36:40], ^uint32(0)); return b }},
+		{"length too small", func(b []byte) []byte { binary.LittleEndian.PutUint32(b[36:40], 4); return b }},
+		{"empty", func(b []byte) []byte { return b[:0] }},
+		{"partial index", func(b []byte) []byte { return b[:3] }},
+		{"partial hash", func(b []byte) []byte { return b[:35] }},
+		{"partial length", func(b []byte) []byte { return b[:39] }},
+		{"partial data", func(b []byte) []byte { return b[:44] }},
+		{"missing terminator", func(b []byte) []byte { return b[:91] }},
+		{"partial terminator", func(b []byte) []byte { return b[:130] }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := tt.mutate(append([]byte(nil), valid...))
+			got, err := decomposeContentBlocks31(bytes.NewReader(input))
+			if err == nil || got != nil {
+				t.Fatalf("corrupted blocks: got %q, error %v", got, err)
 			}
 		})
 	}
