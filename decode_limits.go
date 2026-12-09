@@ -9,18 +9,20 @@ import (
 	"math"
 )
 
-// ErrKDFLimitExceeded indicates that a header or KDF cost exceeds policy.
+// ErrKDFLimitExceeded indicates that a decode resource cost exceeds policy.
 var ErrKDFLimitExceeded = errors.New("gokeepasslib: decode limit exceeded")
 
-// DecodeLimits bounds resources requested by an untrusted database header.
+// DecodeLimits bounds resources consumed when decoding an untrusted database.
 // Zero is a zero budget, not an unlimited value. These are operational limits,
 // not guarantees on total memory use or execution time.
 type DecodeLimits struct {
-	MaxHeaderBytes      uint64
-	MaxAESRounds        uint64
-	MaxArgonMemoryBytes uint64
-	MaxArgonIterations  uint64
-	MaxArgonParallelism uint32
+	MaxHeaderBytes       uint64
+	MaxBodyBytes         uint64
+	MaxDecompressedBytes uint64
+	MaxAESRounds         uint64
+	MaxArgonMemoryBytes  uint64
+	MaxArgonIterations   uint64
+	MaxArgonParallelism  uint32
 }
 
 func (h *DBHeader) readLimited(r io.Reader, limits *DecodeLimits) error {

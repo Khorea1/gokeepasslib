@@ -65,22 +65,19 @@ func decomposeContentBlocks4(
 	hmacBuilder := NewBlockHMACBuilder(masterSeed, transformedKey)
 
 	index := uint64(0)
-	offset := uint32(0)
+	offset := 0
 	for {
-		var blockHMAC [32]byte
-		var length uint32
-
-		copy(blockHMAC[:], content[offset:offset+32])
-		offset += 32
-
-		buf := bytes.NewBuffer(content[offset : offset+4])
-		binary.Read(buf, binary.LittleEndian, &length)
-
-		offset += 4
-
-		data := make([]byte, length)
-		endOfData := offset + length
-		copy(data, content[offset:endOfData])
+		if len(content)-offset < 36 {
+			return nil, fmt.Errorf("truncated KDBX 4 block header: %w", io.ErrUnexpectedEOF)
+		}
+		blockHMAC := content[offset : offset+32]
+		length := binary.LittleEndian.Uint32(content[offset+32 : offset+36])
+		offset += 36
+		if uint64(length) > uint64(len(content)-offset) {
+			return nil, fmt.Errorf("truncated KDBX 4 block %d: %w", index, io.ErrUnexpectedEOF)
+		}
+		endOfData := offset + int(length)
+		data := content[offset:endOfData]
 		offset = endOfData
 
 		calculatedHMAC := hmacBuilder.BuildHMAC(index, length, data)

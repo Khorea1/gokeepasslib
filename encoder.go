@@ -141,12 +141,13 @@ func encodeRawContent(
 		content = append(db.Header.FileHeaders.StreamStartBytes, blocks.Bytes()...)
 	}
 
-	// Always add padding, so that decoders that check for the last bytes can work correctly
-	padding := make([]byte, 16-(len(content)%16))
-	for i := 0; i < len(padding); i++ {
-		padding[i] = byte(len(padding))
+	if !bytes.Equal(db.Header.FileHeaders.CipherID, CipherChaCha20) {
+		padding := make([]byte, 16-(len(content)%16))
+		for i := range padding {
+			padding[i] = byte(len(padding))
+		}
+		content = append(content, padding...)
 	}
-	content = append(content, padding...)
 
 	// Encrypt content
 	// Decrypt content

@@ -68,7 +68,9 @@ func TestBinaryKDBXv4(t *testing.T) {
 	encoder.Encode(db)
 	db = NewDatabase(WithDatabaseKDBXVersion4())
 	decoder := NewDecoder(bytes.NewReader(buffer.Bytes()))
-	decoder.Decode(db)
+	if err := decoder.Decode(db); err != nil {
+		t.Fatal(err)
+	}
 	db.UnlockProtectedEntries()
 
 	found := db.FindBinary(binary.ID)
