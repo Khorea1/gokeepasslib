@@ -18,8 +18,10 @@ type MetaDataOption func(*MetaData)
 // CustomIcon is the structure needed to store custom icons.
 // Unsure of what version/format requires this
 type CustomIcon struct {
-	UUID UUID   `xml:"UUID"` // Entry's CustomIcon UUID should match this
-	Data string `xml:"Data"` // base64 encoded PNG icon.  Unknown size constraints
+	UUID                 UUID           `xml:"UUID"` // Entry's CustomIcon UUID should match this
+	Name                 string         `xml:"Name,omitempty"`
+	LastModificationTime *w.TimeWrapper `xml:"LastModificationTime,omitempty"`
+	Data                 string         `xml:"Data"` // base64 encoded PNG icon.  Unknown size constraints
 }
 
 func WithMetaDataFormattedTime(formatted bool) MetaDataOption {
@@ -102,5 +104,13 @@ func (md *MetaData) setKdbxFormatVersion(version formatVersion) {
 	}
 	if md.EntryTemplatesGroupChanged != nil {
 		md.EntryTemplatesGroupChanged.Formatted = !isKdbx4(version)
+	}
+	for i := range md.CustomIcons {
+		if md.CustomIcons[i].LastModificationTime != nil {
+			md.CustomIcons[i].LastModificationTime.Formatted = !isKdbx4(version)
+		}
+	}
+	for i := range md.CustomData {
+		(&md.CustomData[i]).setKdbxFormatVersion(version)
 	}
 }

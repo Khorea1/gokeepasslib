@@ -47,6 +47,9 @@ type Group struct {
 	EnableAutoType          w.NullableBoolWrapper `xml:"EnableAutoType"`
 	EnableSearching         w.NullableBoolWrapper `xml:"EnableSearching"`
 	LastTopVisibleEntry     string                `xml:"LastTopVisibleEntry"`
+	Tags                    string                `xml:"Tags,omitempty"`
+	PreviousParentGroup     *UUID                 `xml:"PreviousParentGroup,omitempty"`
+	CustomData              []CustomData          `xml:"CustomData>Item,omitempty"`
 	Entries                 []Entry               `xml:"Entry,omitempty"`
 	Groups                  []Group               `xml:"Group,omitempty"`
 	groupChildOrder         int                   `xml:"-"`
@@ -131,6 +134,24 @@ func unmarshalGroupToken(g *Group, d *xml.Decoder, element xml.StartElement) err
 		return d.DecodeElement(&g.EnableSearching, &element)
 	case "LastTopVisibleEntry":
 		return d.DecodeElement(&g.LastTopVisibleEntry, &element)
+	case "Tags":
+		return d.DecodeElement(&g.Tags, &element)
+	case "PreviousParentGroup":
+		var parent UUID
+		if err := d.DecodeElement(&parent, &element); err != nil {
+			return err
+		}
+		g.PreviousParentGroup = &parent
+		return nil
+	case "CustomData":
+		var customData struct {
+			Items []CustomData `xml:"Item"`
+		}
+		if err := d.DecodeElement(&customData, &element); err != nil {
+			return err
+		}
+		g.CustomData = customData.Items
+		return nil
 	}
 
 	return nil
@@ -154,6 +175,9 @@ func NewGroup(options ...GroupOption) Group {
 
 func (g *Group) setKdbxFormatVersion(version formatVersion) {
 	(&g.Times).setKdbxFormatVersion(version)
+	for i := range g.CustomData {
+		(&g.CustomData[i]).setKdbxFormatVersion(version)
+	}
 
 	for i := range g.Groups {
 		(&g.Groups[i]).setKdbxFormatVersion(version)
