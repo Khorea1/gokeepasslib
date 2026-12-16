@@ -16,19 +16,21 @@ func WithEntryFormattedTime(formatted bool) EntryOption {
 
 // Entry is the structure which holds information about a parsed entry in a keepass database
 type Entry struct {
-	UUID            UUID              `xml:"UUID"`
-	IconID          int64             `xml:"IconID"`
-	CustomIconUUID  UUID              `xml:"CustomIconUUID"`
-	ForegroundColor string            `xml:"ForegroundColor"`
-	BackgroundColor string            `xml:"BackgroundColor"`
-	OverrideURL     string            `xml:"OverrideURL"`
-	Tags            string            `xml:"Tags"`
-	Times           TimeData          `xml:"Times"`
-	Values          []ValueData       `xml:"String,omitempty"`
-	AutoType        AutoTypeData      `xml:"AutoType"`
-	Histories       []History         `xml:"History"`
-	Binaries        []BinaryReference `xml:"Binary,omitempty"`
-	CustomData      []CustomData      `xml:"CustomData>Item"`
+	UUID                UUID              `xml:"UUID"`
+	IconID              int64             `xml:"IconID"`
+	CustomIconUUID      UUID              `xml:"CustomIconUUID"`
+	ForegroundColor     string            `xml:"ForegroundColor"`
+	BackgroundColor     string            `xml:"BackgroundColor"`
+	OverrideURL         string            `xml:"OverrideURL"`
+	Tags                string            `xml:"Tags"`
+	Times               TimeData          `xml:"Times"`
+	Values              []ValueData       `xml:"String,omitempty"`
+	AutoType            AutoTypeData      `xml:"AutoType"`
+	Histories           []History         `xml:"History"`
+	Binaries            []BinaryReference `xml:"Binary,omitempty"`
+	CustomData          []CustomData      `xml:"CustomData>Item"`
+	QualityCheck        *w.BoolWrapper    `xml:"QualityCheck,omitempty"`
+	PreviousParentGroup *UUID             `xml:"PreviousParentGroup,omitempty"`
 }
 
 // NewEntry return a new entry with time data and uuid set
@@ -46,6 +48,9 @@ func NewEntry(options ...EntryOption) Entry {
 
 func (e *Entry) setKdbxFormatVersion(version formatVersion) {
 	(&e.Times).setKdbxFormatVersion(version)
+	for i := range e.CustomData {
+		(&e.CustomData[i]).setKdbxFormatVersion(version)
+	}
 
 	for i := range e.Histories {
 		(&e.Histories[i]).setKdbxFormatVersion(version)
@@ -165,7 +170,14 @@ type AutoTypeAssociation struct {
 
 // CustomData is the structure for plugins custom data
 type CustomData struct {
-	XMLName xml.Name `xml:"Item"`
-	Key     string   `xml:"Key"`
-	Value   string   `xml:"Value"`
+	XMLName              xml.Name       `xml:"Item"`
+	Key                  string         `xml:"Key"`
+	Value                string         `xml:"Value"`
+	LastModificationTime *w.TimeWrapper `xml:"LastModificationTime,omitempty"`
+}
+
+func (c *CustomData) setKdbxFormatVersion(version formatVersion) {
+	if c.LastModificationTime != nil {
+		c.LastModificationTime.Formatted = !isKdbx4(version)
+	}
 }
